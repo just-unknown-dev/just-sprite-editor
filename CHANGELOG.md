@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Requires just_game_engine ^2.0.0-dev.4.
+
 ## 0.1.0-beta.1
 
 The first release: a pixel-art sprite editor and an animator graph editor for `just_game_engine_editor`, and the document core under them.
