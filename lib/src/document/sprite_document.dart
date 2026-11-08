@@ -1,8 +1,12 @@
-import 'io/sheet_options.dart';
+import 'argb.dart';
+import 'int_rect.dart';
 import 'pixel_buffer.dart';
+import 'sheet_export_options.dart';
+import 'sprite_tag.dart';
 
 /// One layer of a sprite: a row of the timeline.
 class SpriteLayer {
+  /// A layer called [name], identified by [id].
   SpriteLayer({
     required this.id,
     required this.name,
@@ -11,14 +15,22 @@ class SpriteLayer {
     this.opacity = 255,
   });
 
+  /// What cels and the history know it by; never reused in a sprite.
   final int id;
+
+  /// What the timeline calls it.
   String name;
+
+  /// Whether it is drawn, exported and played.
   bool visible;
+
+  /// Whether drawing on it is refused.
   bool locked;
 
   /// 0–255.
   int opacity;
 
+  /// A copy, with the same id.
   SpriteLayer clone() => SpriteLayer(
     id: id,
     name: name,
@@ -30,71 +42,17 @@ class SpriteLayer {
 
 /// One frame of a sprite: a column of the timeline.
 class SpriteFrame {
+  /// A frame identified by [id], shown for [durationMs].
   SpriteFrame({required this.id, this.durationMs = 100});
 
+  /// What cels and the history know it by; never reused in a sprite.
   final int id;
+
+  /// How long it shows, in milliseconds.
   int durationMs;
 
+  /// A copy, with the same id.
   SpriteFrame clone() => SpriteFrame(id: id, durationMs: durationMs);
-}
-
-/// How a tag's frames play.
-enum TagDirection { forward, reverse, pingpong }
-
-/// Something the artist wants the game to hear at a moment in a clip.
-class SpriteEvent {
-  const SpriteEvent({required this.timeMs, required this.name});
-
-  /// Milliseconds from the start of the tag's playback.
-  final int timeMs;
-  final String name;
-}
-
-/// A named run of frames: a clip. Frames are by index, as in Aseprite, so a
-/// tag follows its place in the timeline.
-class SpriteTag {
-  SpriteTag({
-    required this.name,
-    required this.from,
-    required this.to,
-    this.direction = TagDirection.forward,
-    this.loop = true,
-    this.color = 0xFF7DE6B1,
-    List<SpriteEvent>? events,
-  }) : events = events ?? [];
-
-  String name;
-  int from;
-  int to;
-  TagDirection direction;
-  bool loop;
-  int color;
-  List<SpriteEvent> events;
-
-  SpriteTag clone() => SpriteTag(
-    name: name,
-    from: from,
-    to: to,
-    direction: direction,
-    loop: loop,
-    color: color,
-    events: List.of(events),
-  );
-
-  /// The frame indices in playing order, as the engine's atlas loader plays
-  /// an Aseprite tag: a ping-pong comes back without repeating either end.
-  List<int> get playOrder {
-    final forward = [for (var i = from; i <= to; i++) i];
-    return switch (direction) {
-      TagDirection.forward => forward,
-      TagDirection.reverse => forward.reversed.toList(),
-      TagDirection.pingpong => [
-        ...forward,
-        if (forward.length > 2)
-          ...forward.reversed.skip(1).take(forward.length - 2),
-      ],
-    };
-  }
 }
 
 /// Everything about a document except the pixels inside its cels: what an
@@ -113,19 +71,35 @@ class DocumentStructure {
     this.exportOptions,
   );
 
+  /// The canvas width.
   final int width;
+
+  /// The canvas height.
   final int height;
+
+  /// The layers, copied.
   final List<SpriteLayer> layers;
+
+  /// The frames, copied.
   final List<SpriteFrame> frames;
+
+  /// The tags, copied.
   final List<SpriteTag> tags;
+
+  /// The palette, copied.
   final List<int> palette;
+
+  /// The cels, by their key — the buffers shared, not copied.
   final Map<int, PixelBuffer> cels;
+
+  /// How the sheet is laid out.
   final SheetExportOptions exportOptions;
 }
 
 /// A sprite: a canvas size, layers bottom to top, frames in order, and a
 /// cel — a canvas-sized buffer — wherever a layer has something in a frame.
 class SpriteDocument {
+  /// An empty [width] × [height] sprite: no layer, no frame.
   SpriteDocument({required this.width, required this.height})
     : assert(width > 0 && height > 0),
       assert(width <= maxImportSize && height <= maxImportSize);
@@ -149,7 +123,10 @@ class SpriteDocument {
   /// cannot be saved until it fits ([fitsForSaving]).
   static const int maxImportSize = 8192;
 
+  /// The canvas width, in pixels.
   int width;
+
+  /// The canvas height, in pixels.
   int height;
 
   /// Whether this sprite is small enough to save: no side over [maxSize].
@@ -157,8 +134,14 @@ class SpriteDocument {
 
   /// Bottom first.
   final List<SpriteLayer> layers = [];
+
+  /// The frames, in playing order.
   final List<SpriteFrame> frames = [];
+
+  /// The tags: named runs of frames, the clips a game plays.
   final List<SpriteTag> tags = [];
+
+  /// The colours the artist keeps at hand, as `0xAARRGGBB`.
   final List<int> palette = [];
 
   /// How this sprite's sheet is laid out when it is exported.
@@ -170,8 +153,10 @@ class SpriteDocument {
   /// Bumped by every change, pixel or structural: what a view watches.
   int revision = 0;
 
+  /// Says something changed: [revision] goes up.
   void touch() => revision++;
 
+  /// The whole canvas.
   IntRect get bounds => IntRect(0, 0, width, height);
 
   /// Layer and frame ids are from 1 up to below this, so that a pair packs
@@ -189,6 +174,8 @@ class SpriteDocument {
   PixelBuffer ensureCel(int layerId, int frameId) =>
       _cels[_key(layerId, frameId)] ??= PixelBuffer(width, height);
 
+  /// Puts [buffer] in the cel of layer [layerId] in frame [frameId] —
+  /// or, for null, empties it.
   void setCel(int layerId, int frameId, PixelBuffer? buffer) {
     assert(
       buffer == null || (buffer.width == width && buffer.height == height),
@@ -201,10 +188,12 @@ class SpriteDocument {
     touch();
   }
 
+  /// How many cels hold a buffer.
   int get celCount => _cels.length;
 
   // ── Layers ───────────────────────────────────────────────────────────────
 
+  /// The layer [id] names; null when none does.
   SpriteLayer? layerById(int id) {
     for (final l in layers) {
       if (l.id == id) return l;
@@ -212,6 +201,7 @@ class SpriteDocument {
     return null;
   }
 
+  /// Where layer [id] is in [layers], bottom first; -1 when nowhere.
   int layerIndex(int id) => layers.indexWhere((l) => l.id == id);
 
   /// Adds a layer above [above] (an index), or on top.
@@ -241,6 +231,7 @@ class SpriteDocument {
     return true;
   }
 
+  /// Moves the layer at [from] to [to] in [layers].
   void moveLayer(int from, int to) {
     if (from < 0 || from >= layers.length) return;
     final layer = layers.removeAt(from);
@@ -287,6 +278,7 @@ class SpriteDocument {
 
   // ── Frames ───────────────────────────────────────────────────────────────
 
+  /// Where frame [id] is in [frames]; -1 when nowhere.
   int frameIndex(int id) => frames.indexWhere((f) => f.id == id);
 
   /// Adds an empty frame after [after] (an index), or at the end. Tags that
@@ -335,6 +327,7 @@ class SpriteDocument {
     return true;
   }
 
+  /// Moves the frame at [from] to [to] in [frames].
   void moveFrame(int from, int to) {
     if (from < 0 || from >= frames.length) return;
     final frame = frames.removeAt(from);
@@ -352,6 +345,7 @@ class SpriteDocument {
     return total;
   }
 
+  /// The tag called [name]; null when none is.
   SpriteTag? tagNamed(String name) {
     for (final t in tags) {
       if (t.name == name) return t;
@@ -411,6 +405,8 @@ class SpriteDocument {
     touch();
   }
 
+  /// Makes the canvas [newWidth] × [newHeight], each cel moved by
+  /// ([dx], [dy]) in it.
   void resizeCanvas(int newWidth, int newHeight, {int dx = 0, int dy = 0}) =>
       transformCanvas(
         newWidth,
@@ -418,18 +414,23 @@ class SpriteDocument {
         (c) => c.resizedCanvas(newWidth, newHeight, dx: dx, dy: dy),
       );
 
+  /// Cuts the canvas down to [rect].
   void cropTo(IntRect rect) {
     final r = rect.intersect(bounds);
     if (r.isEmpty) return;
     transformCanvas(r.width, r.height, (c) => c.copyRect(r));
   }
 
+  /// Mirrors every cel: left to right when [horizontal], else top to
+  /// bottom.
   void flipCanvas({required bool horizontal}) => transformCanvas(
     width,
     height,
     (c) => horizontal ? c.flippedHorizontally() : c.flippedVertically(),
   );
 
+  /// Turns every cel a quarter turn — [clockwise] or not — swapping
+  /// the canvas width and height.
   void rotateCanvas({bool clockwise = true}) =>
       transformCanvas(height, width, (c) => c.rotated90(clockwise: clockwise));
 
@@ -487,6 +488,8 @@ class SpriteDocument {
 
   // ── Undo support ─────────────────────────────────────────────────────────
 
+  /// Everything but the pixels inside the cels, for an undo step to put
+  /// back with [restore].
   DocumentStructure snapshot() => DocumentStructure._(
     width,
     height,
@@ -498,6 +501,7 @@ class SpriteDocument {
     exportOptions,
   );
 
+  /// Puts back what [snapshot] took.
   void restore(DocumentStructure s) {
     width = s.width;
     height = s.height;

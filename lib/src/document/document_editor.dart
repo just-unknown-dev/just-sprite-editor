@@ -1,93 +1,7 @@
+import 'document_commands.dart';
+import 'int_rect.dart';
 import 'pixel_buffer.dart';
 import 'sprite_document.dart';
-
-/// One undoable step.
-abstract class DocumentCommand {
-  String get label;
-  void redo(SpriteDocument doc);
-  void undo(SpriteDocument doc);
-
-  /// Rough bytes held, so the stack can stay within a budget.
-  int get weight;
-}
-
-/// A change to the pixels of one cel: the touched rectangle, before and
-/// after. A stroke across a 256² canvas that touched a 9×9 corner keeps 162
-/// pixels, not two canvases.
-class CelPatchCommand extends DocumentCommand {
-  CelPatchCommand({
-    required this.label,
-    required this.layerId,
-    required this.frameId,
-    required this.rect,
-    required this.before,
-    required this.after,
-    required this.createdCel,
-  });
-
-  @override
-  final String label;
-  final int layerId;
-  final int frameId;
-  final IntRect rect;
-  final PixelBuffer before;
-  final PixelBuffer after;
-
-  /// The cel did not exist before this; undoing removes it again.
-  final bool createdCel;
-
-  @override
-  int get weight => (before.pixels.length + after.pixels.length) * 4;
-
-  @override
-  void redo(SpriteDocument doc) {
-    doc.ensureCel(layerId, frameId).paste(after, rect.left, rect.top);
-    doc.touch();
-  }
-
-  @override
-  void undo(SpriteDocument doc) {
-    if (createdCel) {
-      doc.setCel(layerId, frameId, null);
-      return;
-    }
-    doc.ensureCel(layerId, frameId).paste(before, rect.left, rect.top);
-    doc.touch();
-  }
-}
-
-/// A change to the document's shape — layers, frames, tags, palette, canvas
-/// size — kept as the structure before and after.
-class StructureCommand extends DocumentCommand {
-  StructureCommand(this.label, this.before, this.after)
-    : weight = 1024 + _ownedBytes(before, after);
-
-  @override
-  final String label;
-  final DocumentStructure before;
-  final DocumentStructure after;
-
-  /// Structures share cel buffers with the document; what counts is the
-  /// buffers only [before] holds — the cels of a deleted layer, the
-  /// canvas before a resize — which nothing else keeps alive.
-  @override
-  final int weight;
-
-  static int _ownedBytes(DocumentStructure before, DocumentStructure after) {
-    final kept = Set<PixelBuffer>.identity()..addAll(after.cels.values);
-    var bytes = 0;
-    for (final c in before.cels.values) {
-      if (!kept.contains(c)) bytes += c.pixels.length * 4;
-    }
-    return bytes;
-  }
-
-  @override
-  void redo(SpriteDocument doc) => doc.restore(after);
-
-  @override
-  void undo(SpriteDocument doc) => doc.restore(before);
-}
 
 /// Pixels being drawn into one cel. Tools draw through [buffer]; [commit]
 /// turns whatever changed into one undo step.
@@ -99,8 +13,14 @@ class CelStroke {
   }
 
   final DocumentEditor _editor;
+
+  /// What the step is called in the undo list: "Pencil", "Fill".
   final String label;
+
+  /// The layer the cel is on.
   final int layerId;
+
+  /// The frame the cel is in.
   final int frameId;
   final bool _existed;
 
@@ -199,14 +119,23 @@ class CelStroke {
 /// Every change to a [SpriteDocument] goes through here, so every change
 /// can be undone.
 class DocumentEditor {
+  /// An editor of [document], keeping at most [maxSteps] steps and
+  /// [maxBytes] of what they hold.
   DocumentEditor(
     this.document, {
     this.maxSteps = 200,
     this.maxBytes = 96 << 20,
   });
 
+  /// The document every change goes to.
   final SpriteDocument document;
+
+  /// How many steps undo keeps; the oldest go first.
   final int maxSteps;
+
+  /// How much memory the steps may hold together, in bytes; the oldest
+  /// go first — a step bigger than all of it, at once
+  /// ([lastStepTooBigToUndo]).
   final int maxBytes;
 
   final List<DocumentCommand> _undo = [];
@@ -218,9 +147,16 @@ class DocumentEditor {
   /// been dropped off the stack or overwritten.
   int? _savedAt = 0;
 
+  /// Whether there is a step to undo.
   bool get canUndo => _undo.isNotEmpty;
+
+  /// Whether there is a step to redo.
   bool get canRedo => _redo.isNotEmpty;
+
+  /// What undo would take back, for its tooltip; null when nothing.
   String? get undoLabel => _undo.isEmpty ? null : _undo.last.label;
+
+  /// What redo would do again, for its tooltip; null when nothing.
   String? get redoLabel => _redo.isEmpty ? null : _redo.last.label;
 
   /// Bumped by every step recorded, undone or redone, and by [markSaved]:
@@ -232,6 +168,15 @@ class DocumentEditor {
   /// Whether there is anything since the last [markSaved].
   bool get isDirty => _savedAt != _undo.length;
 
+  /// Whether the last step recorded was bigger than [maxBytes] on its own,
+  /// so it was let go of at once: it is done, but it cannot be undone, nor
+  /// can anything before it. Slicing a very large sheet into frames is such
+  /// a step — keeping it would keep the whole sheet in memory as well.
+  bool get lastStepTooBigToUndo => _lastTooBig;
+  bool _lastTooBig = false;
+
+  /// Remembers this point of the history as the saved one: [isDirty] is
+  /// false until the document changes again.
   void markSaved() {
     _savedAt = _undo.length;
     _version++;
@@ -268,12 +213,17 @@ class DocumentEditor {
       // The saved point was on the branch just discarded.
       if (_savedAt != null && _savedAt! > _undo.length - 1) _savedAt = null;
     }
-    while (_undo.length > maxSteps || (_bytes > maxBytes && _undo.length > 1)) {
+    // Over the budget, the oldest steps go first — the one just recorded
+    // too, when it alone is over it: kept, it would hold the memory the
+    // budget is there to bound.
+    while (_undo.length > maxSteps || _bytes > maxBytes) {
       _bytes -= _undo.removeAt(0).weight;
       if (_savedAt != null) _savedAt = _savedAt! > 0 ? _savedAt! - 1 : null;
     }
+    _lastTooBig = !identical(_undo.lastOrNull, command);
   }
 
+  /// Takes the last step back. False when there was none.
   bool undo() {
     _stroke?.commit();
     if (_undo.isEmpty) return false;
@@ -284,6 +234,7 @@ class DocumentEditor {
     return true;
   }
 
+  /// Does the last step undone again. False when there was none.
   bool redo() {
     _stroke?.commit();
     if (_redo.isEmpty) return false;

@@ -10,6 +10,7 @@ import '../pixel_buffer.dart';
 abstract final class PngEncoder {
   static const List<int> _signature = [137, 80, 78, 71, 13, 10, 26, 10];
 
+  /// [image] as a PNG file: straight-alpha RGBA, compressed.
   static Uint8List encode(PixelBuffer image) {
     final w = image.width, h = image.height;
     // Each scanline: filter byte 0 (none), then RGBA.
@@ -52,9 +53,4 @@ abstract final class PngEncoder {
       ..add(data)
       ..add(crc.buffer.asUint8List());
   }
-}
-
-/// CRC-32 as PNG (and zip) use it: `just_deflate`'s [crc32].
-abstract final class Crc32 {
-  static int of(List<int> bytes) => crc32(bytes);
 }

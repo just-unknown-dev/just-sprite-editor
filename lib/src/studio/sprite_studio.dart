@@ -5,19 +5,22 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:just_editor_core/just_editor_core.dart' show EditorKeys;
+import 'package:just_editor_core/kit.dart';
 import 'package:just_signals/just_signals.dart';
 
-import '../document/io/sheet_export.dart';
-import '../document/palettes.dart';
-import '../document/sprite_document.dart';
+import '../document/document.dart';
+import 'panels/color_panel.dart';
+import 'panels/layers_panel.dart';
+import 'panels/sprite_library_panel.dart';
+import 'panels/timeline_panel.dart';
+import 'panels/tool_options_bar.dart';
+import 'panels/tool_strip.dart';
+import 'pixel_images.dart';
+import 'sprite_file_names.dart';
+import 'sprite_library.dart';
+import 'sprite_studio_session.dart';
 import 'studio_canvas.dart';
-import 'studio_files.dart';
-import 'studio_library.dart';
-import 'studio_panels.dart';
-import 'studio_session.dart';
-import 'studio_theme.dart';
-import 'studio_timeline.dart';
-import 'studio_tools.dart';
+import 'tools/studio_actions.dart';
 
 /// The sprite editor: canvas, tools, colour, layers and the frame timeline.
 ///
@@ -25,6 +28,7 @@ import 'studio_tools.dart';
 /// a new sprite. It runs by itself; inside the game editor it is the body of
 /// a workspace.
 class SpriteStudio extends StatefulWidget {
+  /// The studio, on the sprite at [path] — or a new one.
   const SpriteStudio({
     super.key,
     this.path,
@@ -51,6 +55,7 @@ class SpriteStudio extends StatefulWidget {
   /// Where a new sprite is saved the first time.
   final String newSpriteFolder;
 
+  /// Closes the studio; null hides Close.
   final VoidCallback? onClose;
 
   /// Called after each save with what was written, so a host can show the
@@ -72,10 +77,10 @@ class SpriteStudio extends StatefulWidget {
   State<SpriteStudio> createState() => SpriteStudioState();
 }
 
+/// The studio's state: the open session, saving and closing.
 class SpriteStudioState extends State<SpriteStudio> {
   SpriteStudioSession? _session;
   String? _error;
-  final FocusNode _focus = FocusNode(debugLabel: 'SpriteStudio');
   final GlobalKey<StudioCanvasState> _canvas = GlobalKey();
   VoidCallback? _stopMessages;
   String? _toast;
@@ -136,7 +141,12 @@ class SpriteStudioState extends State<SpriteStudio> {
     }, onError: (Object _) {});
   }
 
-  static String _describe(Object e) => e is FormatException ? e.message : '$e';
+  static String _describe(Object e) => switch (e) {
+    FormatException(:final message) => message,
+    FileSystemException(:final message, :final osError) =>
+      osError == null ? message : '$message (${osError.message})',
+    _ => '$e',
+  };
 
   /// Says what went wrong: over the sprite that is open, or — with none
   /// open — in its place.
@@ -201,7 +211,7 @@ class SpriteStudioState extends State<SpriteStudio> {
     if (s == null || !mounted) return;
     // Too big to save until it is sliced: what the session said stays up.
     if (!s.document.fitsForSaving) return;
-    if (!copied.toLowerCase().endsWith('.$kProjectExtension')) {
+    if (!copied.toLowerCase().endsWith('.${JspriteCodec.extension}')) {
       // The copy has a name of its own: nothing to ask about.
       await save(askBeforeReplacing: false);
     }
@@ -263,7 +273,6 @@ class SpriteStudioState extends State<SpriteStudio> {
     _toastTimer?.cancel();
     _stopMessages?.call();
     _session?.dispose();
-    _focus.dispose();
     super.dispose();
   }
 
@@ -279,14 +288,15 @@ class SpriteStudioState extends State<SpriteStudio> {
     if (!s.document.fitsForSaving) return _showToast(s.tooBigToSaveMessage);
     var target = s.path;
     if (target == null) {
-      final name = await promptForText(
+      final name = await showEditorPrompt(
         context,
         title: 'Name this sprite',
         initial: freeStem(
           '${_sprites.root}/${widget.newSpriteFolder}',
           'sprite',
-          const ['.$kProjectExtension', '.png', '.json'],
+          const ['.${JspriteCodec.extension}', '.png', '.json'],
         ),
+        actionLabel: 'Save',
       );
       if (name == null || name.isEmpty || !mounted) return;
       target = '${widget.newSpriteFolder}/${safeFileName(name)}.jsprite';
@@ -309,44 +319,29 @@ class SpriteStudioState extends State<SpriteStudio> {
   Future<bool> _mayReplace(List<String> files) async {
     if (!mounted) return false;
     final names = [for (final f in files) f.split('/').last];
-    final project = names.where((n) => n.endsWith('.$kProjectExtension'));
+    final project = names.where(
+      (n) => n.endsWith('.${JspriteCodec.extension}'),
+    );
     final list = names.length == 1
         ? names.single
         : '${names.sublist(0, names.length - 1).join(', ')} and '
               '${names.last}';
     final stem = names.first.substring(0, names.first.lastIndexOf('.'));
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: StudioTheme.panel,
-        title: Text(
-          project.isNotEmpty ? 'Replace ${project.first}?' : 'Save over $list?',
-          style: StudioTheme.body.copyWith(fontSize: 13),
-        ),
-        content: Text(
-          project.isNotEmpty
-              ? 'Another sprite is saved there. Saving writes over $list, '
-                    'and that cannot be undone.'
-              : '$list ${names.length == 1 ? 'is' : 'are'} already there, '
-                    'and this sprite did not write '
-                    '${names.length == 1 ? 'it' : 'them'}. Saving puts this '
-                    "sprite's sheet and atlas there; what was there is kept "
-                    'as $stem.original.png / $stem.original.json.',
-          style: StudioTheme.body,
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: Text(project.isNotEmpty ? 'Replace' : 'Save'),
-          ),
-        ],
-      ),
+    return showEditorConfirm(
+      context,
+      title: project.isNotEmpty
+          ? 'Replace ${project.first}?'
+          : 'Save over $list?',
+      message: project.isNotEmpty
+          ? 'Another sprite is saved there. Saving writes over $list, '
+                'and that cannot be undone.'
+          : '$list ${names.length == 1 ? 'is' : 'are'} already there, '
+                'and this sprite did not write '
+                '${names.length == 1 ? 'it' : 'them'}. Saving puts this '
+                "sprite's sheet and atlas there; what was there is kept "
+                'as $stem.original.png / $stem.original.json.',
+      confirmLabel: project.isNotEmpty ? 'Replace' : 'Save',
     );
-    return ok ?? false;
   }
 
   Future<void> _newSprite() async {
@@ -412,59 +407,31 @@ class SpriteStudioState extends State<SpriteStudio> {
 
   /// True when it is fine to lose what is open: nothing unsaved, or the
   /// artist said so.
-  Future<bool> _mayDiscard() async {
+  Future<bool> _mayDiscard() {
     final s = _session;
-    if (s == null || !s.isDirty) return true;
-    final choice = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: StudioTheme.panel,
-        title: Text(
-          'Save changes to ${s.path?.split('/').last ?? 'this sprite'}?',
-          style: StudioTheme.body.copyWith(fontSize: 13),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop('discard'),
-            child: Text(
-              "Don't save",
-              style: TextStyle(color: StudioTheme.danger),
-            ),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(context).pop('save'),
-            child: const Text('Save'),
-          ),
-        ],
-      ),
+    return mayLeaveUnsaved(
+      context,
+      dirty: s != null && s.isDirty,
+      title: 'Save changes to ${s?.path?.split('/').last ?? 'this sprite'}?',
+      save: () async {
+        await save();
+        return !(_session?.isDirty ?? false);
+      },
     );
-    if (choice == 'save') {
-      await save();
-      return !(_session?.isDirty ?? false);
-    }
-    return choice == 'discard';
   }
 
+  /// Closes the studio, asking first when there is work not saved.
   Future<void> close() async {
     if (await _mayDiscard()) widget.onClose?.call();
   }
 
   // ── Keys ─────────────────────────────────────────────────────────────────
 
-  static bool get _isTyping {
-    final context = FocusManager.instance.primaryFocus?.context;
-    if (context == null) return false;
-    return context.widget is EditableText ||
-        context.findAncestorWidgetOfExactType<EditableText>() != null;
-  }
-
-  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+  /// The studio's keys. [WorkspaceKeyScope] hands over only those pressed
+  /// while nothing is being typed.
+  KeyEventResult _onKey(KeyEvent event) {
     final s = _session;
-    if (s == null || event is KeyUpEvent || _isTyping) {
+    if (s == null || event is KeyUpEvent) {
       return KeyEventResult.ignored;
     }
     final key = event.logicalKey;
@@ -564,14 +531,14 @@ class SpriteStudioState extends State<SpriteStudio> {
     final s = _session;
     if (s == null) {
       return ColoredBox(
-        color: StudioTheme.background,
+        color: EditorTheme.dialogBg,
         child: Center(
           child: _error == null
               ? const CircularProgressIndicator(strokeWidth: 2)
               : Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(_error!, style: StudioTheme.body),
+                    Text(_error!, style: _bodyStyle),
                     const SizedBox(height: 12),
                     TextButton(
                       onPressed: widget.onClose,
@@ -582,78 +549,70 @@ class SpriteStudioState extends State<SpriteStudio> {
         ),
       );
     }
-    return Focus(
-      focusNode: _focus,
-      autofocus: true,
-      onKeyEvent: _onKey,
-      child: Listener(
-        // A click anywhere that is not a text field brings the keys back.
-        onPointerDown: (_) {
-          if (!_isTyping) _focus.requestFocus();
-        },
-        child: Material(
-          color: StudioTheme.background,
-          child: Column(
-            children: [
-              _TopBar(state: this, session: s),
-              ToolOptionsBar(session: s),
-              Expanded(
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    ToolStrip(session: s),
-                    Expanded(
-                      child: Stack(
-                        children: [
-                          Positioned.fill(
-                            child: StudioCanvas(key: _canvas, session: s),
+    return WorkspaceKeyScope(
+      onKey: _onKey,
+      child: Material(
+        color: EditorTheme.dialogBg,
+        child: Column(
+          children: [
+            _TopBar(state: this, session: s),
+            ToolOptionsBar(session: s),
+            Expanded(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  ToolStrip(session: s),
+                  Expanded(
+                    child: Stack(
+                      children: [
+                        Positioned.fill(
+                          child: StudioCanvas(key: _canvas, session: s),
+                        ),
+                        if (_toast != null)
+                          Positioned(
+                            left: 0,
+                            right: 0,
+                            bottom: 12,
+                            child: Center(child: _Toast(_toast!)),
                           ),
-                          if (_toast != null)
-                            Positioned(
-                              left: 0,
-                              right: 0,
-                              bottom: 12,
-                              child: Center(child: _Toast(_toast!)),
-                            ),
+                      ],
+                    ),
+                  ),
+                  Container(
+                    width: 232,
+                    decoration: BoxDecoration(
+                      color: EditorTheme.menuBg,
+                      border: Border(
+                        left: BorderSide(color: EditorTheme.borderStrong),
+                      ),
+                    ),
+                    child: SingleChildScrollView(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          SpriteLibraryPanel(
+                            assets: _library,
+                            openPath: s.path,
+                            onOpen: (asset) => _openPath(asset.path),
+                            onImport: _import,
+                            onRefresh: _refreshLibrary,
+                            isOpen: _libraryOpen,
+                            onToggle: _toggleLibrary,
+                            height: _libraryHeight,
+                            onResize: _resizeLibrary,
+                          ),
+                          ColorPanel(session: s),
+                          LayersPanel(session: s),
                         ],
                       ),
                     ),
-                    Container(
-                      width: 232,
-                      decoration: BoxDecoration(
-                        color: StudioTheme.panel,
-                        border: Border(
-                          left: BorderSide(color: StudioTheme.border),
-                        ),
-                      ),
-                      child: SingleChildScrollView(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            SpriteLibraryPanel(
-                              assets: _library,
-                              openPath: s.path,
-                              onOpen: (asset) => _openPath(asset.path),
-                              onImport: _import,
-                              onRefresh: _refreshLibrary,
-                              isOpen: _libraryOpen,
-                              onToggle: _toggleLibrary,
-                              height: _libraryHeight,
-                              onResize: _resizeLibrary,
-                            ),
-                            ColorPanel(session: s),
-                            LayersPanel(session: s),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+                  ),
+                ],
               ),
-              Divider(height: 1, color: StudioTheme.border),
-              SizedBox(height: 176, child: TimelinePanel(session: s)),
-            ],
-          ),
+            ),
+            Divider(height: 1, color: EditorTheme.borderStrong),
+            SizedBox(height: 176, child: TimelinePanel(session: s)),
+          ],
         ),
       ),
     );
@@ -671,14 +630,12 @@ class _TopBar extends StatelessWidget {
     final s = session;
     return SignalBuilder<int>(
       signal: s.structureRevision,
-      builder: (context, _, _) => StudioHeader(
+      builder: (context, _, _) => WorkspaceHeader(
         icon: Icons.brush,
         title: 'Sprite Studio',
-        file: s.fileName,
-        detail: '${s.document.width} × ${s.document.height}',
+        file: '${s.fileName}  ·  ${s.document.width} × ${s.document.height}',
         dirty: s.isDirty,
         onSave: state.save,
-        saveTooltip: 'Save — the project, and the sheet + atlas the game loads',
         onUndo: s.editor.canUndo ? s.undo : null,
         onRedo: s.editor.canRedo ? s.redo : null,
         undoLabel: s.editor.undoLabel,
@@ -688,44 +645,44 @@ class _TopBar extends StatelessWidget {
         onClose: state.widget.onClose == null ? null : state.close,
         closeTooltip: 'Close the studio',
         tools: [
-          StudioIconButton(
+          EditorIconButton(
             icon: Icons.note_add_outlined,
             tooltip: 'New sprite  (${EditorKeys.withPrimary('N')})',
             onTap: state._newSprite,
           ),
           const SizedBox(width: 8),
-          StudioIconButton(
+          EditorIconButton(
             icon: Icons.flip,
             tooltip: 'Flip horizontal (selection or cel)',
             onTap: () => StudioActions.flip(s, horizontal: true),
           ),
-          StudioIconButton(
+          EditorIconButton(
             icon: Icons.flip_camera_android,
             tooltip: 'Flip vertical (selection or cel)',
             onTap: () => StudioActions.flip(s, horizontal: false),
           ),
-          StudioIconButton(
+          EditorIconButton(
             icon: Icons.rotate_90_degrees_cw_outlined,
             tooltip: 'Rotate 90° (selection or cel)',
             onTap: () => StudioActions.rotate(s),
           ),
-          StudioIconButton(
+          EditorIconButton(
             icon: Icons.find_replace,
             tooltip: 'Replace the primary colour with the secondary',
             onTap: () => StudioActions.replaceColor(s),
           ),
           const SizedBox(width: 8),
-          StudioIconButton(
+          EditorIconButton(
             icon: Icons.aspect_ratio,
             tooltip: 'Canvas size',
             onTap: state._canvasSize,
           ),
-          StudioIconButton(
+          EditorIconButton(
             icon: Icons.crop,
             tooltip: 'Crop to the selection',
             onTap: () => StudioActions.cropToSelection(s),
           ),
-          StudioIconButton(
+          EditorIconButton(
             icon: Icons.view_module_outlined,
             tooltip: s.document.frames.length == 1
                 ? 'Slice this picture into frames (an imported sheet)'
@@ -737,7 +694,7 @@ class _TopBar extends StatelessWidget {
           ),
           const SizedBox(width: 8),
           _ExportOptionsButton(session: s),
-          StudioIconButton(
+          EditorIconButton(
             icon: Icons.gif_box_outlined,
             tooltip:
                 'Export a GIF of the tag being played (or every frame), '
@@ -766,9 +723,9 @@ class _ExportOptionsButton extends StatelessWidget {
 
     return PopupMenuButton<VoidCallback>(
       tooltip: 'Sheet export options',
-      color: StudioTheme.panelRaised,
+      color: EditorTheme.panelRaised,
       padding: EdgeInsets.zero,
-      icon: Icon(Icons.tune, size: 15, color: StudioTheme.text),
+      icon: Icon(Icons.tune, size: 15, color: EditorTheme.textPrimary),
       onSelected: (apply) => apply(),
       itemBuilder: (context) => [
         for (final layout in SheetLayout.values)
@@ -776,7 +733,7 @@ class _ExportOptionsButton extends StatelessWidget {
             value: () => set(now.copyWith(layout: layout)),
             checked: now.layout == layout,
             height: 30,
-            child: Text('Layout: ${layout.name}', style: StudioTheme.body),
+            child: Text('Layout: ${layout.name}', style: _bodyStyle),
           ),
         const PopupMenuDivider(),
         for (final padding in const [0, 1, 2])
@@ -786,7 +743,7 @@ class _ExportOptionsButton extends StatelessWidget {
             height: 30,
             child: Text(
               padding == 0 ? 'No padding' : 'Padding: $padding px',
-              style: StudioTheme.body,
+              style: _bodyStyle,
             ),
           ),
         const PopupMenuDivider(),
@@ -794,14 +751,14 @@ class _ExportOptionsButton extends StatelessWidget {
           value: () => set(now.copyWith(trim: !now.trim)),
           checked: now.trim,
           height: 30,
-          child: Text('Trim frames to their content', style: StudioTheme.body),
+          child: Text('Trim frames to their content', style: _bodyStyle),
         ),
         for (final scale in const [1, 2, 4])
           CheckedPopupMenuItem(
             value: () => set(now.copyWith(scale: scale)),
             checked: now.scale == scale,
             height: 30,
-            child: Text('Scale: $scale×', style: StudioTheme.body),
+            child: Text('Scale: $scale×', style: _bodyStyle),
           ),
       ],
     );
@@ -817,11 +774,11 @@ class _Toast extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
     decoration: BoxDecoration(
-      color: StudioTheme.panelRaised,
+      color: EditorTheme.panelRaised,
       borderRadius: BorderRadius.circular(14),
-      border: Border.all(color: StudioTheme.border),
+      border: Border.all(color: EditorTheme.borderStrong),
     ),
-    child: Text(text, style: StudioTheme.body),
+    child: Text(text, style: _bodyStyle),
   );
 }
 
@@ -884,9 +841,8 @@ class _SizeDialogState extends State<_SizeDialog> {
   void _done() => Navigator.of(context).pop((_w.text, _h.text));
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    backgroundColor: StudioTheme.panel,
-    title: Text(widget.title, style: StudioTheme.body.copyWith(fontSize: 13)),
+  Widget build(BuildContext context) => EditorAlert(
+    title: widget.title,
     content: Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -895,33 +851,42 @@ class _SizeDialogState extends State<_SizeDialog> {
           child: TextField(
             controller: _w,
             autofocus: true,
-            style: StudioTheme.body,
+            style: _bodyStyle,
             keyboardType: TextInputType.number,
-            decoration: const InputDecoration(labelText: 'Width'),
+            decoration: editorFieldDecoration(hint: 'Width'),
           ),
         ),
         Padding(
-          padding: EdgeInsets.symmetric(horizontal: 8),
-          child: Text('×', style: StudioTheme.body),
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: Text('×', style: _bodyStyle),
         ),
         SizedBox(
           width: 80,
           child: TextField(
             controller: _h,
-            style: StudioTheme.body,
+            style: _bodyStyle,
             keyboardType: TextInputType.number,
-            decoration: const InputDecoration(labelText: 'Height'),
+            decoration: editorFieldDecoration(hint: 'Height'),
             onSubmitted: (_) => _done(),
           ),
         ),
       ],
     ),
     actions: [
-      TextButton(
+      EditorButton(
+        label: 'Cancel',
+        kind: EditorButtonKind.ghost,
         onPressed: () => Navigator.of(context).pop(),
-        child: const Text('Cancel'),
       ),
-      TextButton(onPressed: _done, child: const Text('OK')),
+      EditorButton(
+        label: 'OK',
+        kind: EditorButtonKind.primary,
+        onPressed: _done,
+      ),
     ],
   );
 }
+
+// The text this file draws, in the editor's theme.
+TextStyle get _bodyStyle =>
+    TextStyle(color: EditorTheme.textPrimary, fontSize: EditorMetrics.fontBody);

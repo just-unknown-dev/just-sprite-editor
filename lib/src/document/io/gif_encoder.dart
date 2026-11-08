@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import '../pixel_buffer.dart';
 import '../sprite_document.dart';
+import '../sprite_tag.dart';
 
 /// Writes animated GIFs: for showing a sprite to someone, not for the game.
 ///
@@ -29,6 +30,8 @@ abstract final class GifEncoder {
     );
   }
 
+  /// An animated GIF of [frames], each shown for its entry in
+  /// [durationsMs]; it plays for ever unless [loop] is off.
   static Uint8List encode(
     List<PixelBuffer> frames,
     List<int> durationsMs, {

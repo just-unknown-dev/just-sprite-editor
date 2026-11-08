@@ -1,159 +1,50 @@
 import 'dart:typed_data';
 
-/// An integer rectangle: left/top inclusive, right/bottom exclusive.
-class IntRect {
-  const IntRect(this.left, this.top, this.right, this.bottom);
-
-  const IntRect.fromLTWH(int left, int top, int width, int height)
-    : this(left, top, left + width, top + height);
-
-  /// From two corners in any order, both inclusive.
-  factory IntRect.fromPoints(int x0, int y0, int x1, int y1) => IntRect(
-    x0 < x1 ? x0 : x1,
-    y0 < y1 ? y0 : y1,
-    (x0 > x1 ? x0 : x1) + 1,
-    (y0 > y1 ? y0 : y1) + 1,
-  );
-
-  static const IntRect empty = IntRect(0, 0, 0, 0);
-
-  final int left;
-  final int top;
-  final int right;
-  final int bottom;
-
-  int get width => right - left;
-  int get height => bottom - top;
-  bool get isEmpty => right <= left || bottom <= top;
-
-  bool contains(int x, int y) =>
-      x >= left && x < right && y >= top && y < bottom;
-
-  IntRect intersect(IntRect o) {
-    final l = left > o.left ? left : o.left;
-    final t = top > o.top ? top : o.top;
-    final r = right < o.right ? right : o.right;
-    final b = bottom < o.bottom ? bottom : o.bottom;
-    return r <= l || b <= t ? empty : IntRect(l, t, r, b);
-  }
-
-  /// The smallest rectangle holding both; an empty one does not count.
-  IntRect union(IntRect o) {
-    if (isEmpty) return o;
-    if (o.isEmpty) return this;
-    return IntRect(
-      left < o.left ? left : o.left,
-      top < o.top ? top : o.top,
-      right > o.right ? right : o.right,
-      bottom > o.bottom ? bottom : o.bottom,
-    );
-  }
-
-  IntRect translate(int dx, int dy) =>
-      IntRect(left + dx, top + dy, right + dx, bottom + dy);
-
-  @override
-  bool operator ==(Object other) =>
-      other is IntRect &&
-      other.left == left &&
-      other.top == top &&
-      other.right == right &&
-      other.bottom == bottom;
-
-  @override
-  int get hashCode => Object.hash(left, top, right, bottom);
-
-  @override
-  String toString() => 'IntRect($left, $top, $right, $bottom)';
-}
-
-/// Colours as `0xAARRGGBB` ints with straight (not premultiplied) alpha —
-/// the same layout as Flutter's `Color.value`.
-abstract final class Argb {
-  static const int transparent = 0x00000000;
-
-  static int alpha(int c) => (c >> 24) & 0xFF;
-  static int red(int c) => (c >> 16) & 0xFF;
-  static int green(int c) => (c >> 8) & 0xFF;
-  static int blue(int c) => c & 0xFF;
-
-  static int from(int a, int r, int g, int b) =>
-      ((a & 0xFF) << 24) | ((r & 0xFF) << 16) | ((g & 0xFF) << 8) | (b & 0xFF);
-
-  /// [src] over [dst], with [opacity] (0–255) scaling the source's alpha.
-  static int over(int dst, int src, [int opacity = 255]) {
-    var sa = alpha(src);
-    if (opacity < 255) sa = (sa * opacity + 127) ~/ 255;
-    if (sa == 0) return dst;
-    final da = alpha(dst);
-    if (sa == 255 || da == 0) return (src & 0x00FFFFFF) | (sa << 24);
-    // Straight-alpha "over": out = src·sa + dst·da·(1 − sa), divided by the
-    // resulting alpha.
-    final inv = 255 - sa;
-    final outA = sa + (da * inv + 127) ~/ 255;
-    if (outA == 0) return transparent;
-    int mix(int s, int d) =>
-        ((s * sa * 255 + d * da * inv) + (outA * 255) ~/ 2) ~/ (outA * 255);
-    return from(
-      outA,
-      mix(red(src), red(dst)),
-      mix(green(src), green(dst)),
-      mix(blue(src), blue(dst)),
-    );
-  }
-
-  /// `#RRGGBB` or `#AARRGGBB`.
-  static String toHex(int c) {
-    final a = alpha(c);
-    final rgb = (c & 0xFFFFFF).toRadixString(16).padLeft(6, '0');
-    return a == 255
-        ? '#$rgb'.toUpperCase()
-        : '#${a.toRadixString(16).padLeft(2, '0')}$rgb'.toUpperCase();
-  }
-
-  /// Parses `RRGGBB`, `AARRGGBB`, with or without `#`. Null when it is not
-  /// one.
-  static int? parseHex(String text) {
-    var t = text.trim();
-    if (t.startsWith('#')) t = t.substring(1);
-    if (t.length == 3) t = t.split('').map((ch) => '$ch$ch').join();
-    if (t.length != 6 && t.length != 8) return null;
-    final v = int.tryParse(t, radix: 16);
-    if (v == null) return null;
-    return t.length == 6 ? 0xFF000000 | v : v;
-  }
-}
+import 'argb.dart';
+import 'int_rect.dart';
 
 /// A rectangle of pixels. Reads outside it give transparent; writes outside
 /// it are ignored — so a tool never has to clip.
 class PixelBuffer {
+  /// A transparent [width] × [height] buffer.
   PixelBuffer(this.width, this.height)
     : assert(width >= 0 && height >= 0),
       pixels = Uint32List(width * height);
 
+  /// A [width] × [height] buffer over [pixels], rows top to bottom.
   PixelBuffer.of(this.width, this.height, this.pixels)
     : assert(pixels.length == width * height);
 
+  /// How many pixels across.
   final int width;
+
+  /// How many pixels down.
   final int height;
 
   /// Row-major `0xAARRGGBB`.
   final Uint32List pixels;
 
+  /// Every pixel of it.
   IntRect get bounds => IntRect(0, 0, width, height);
 
+  /// Whether pixel ([x], [y]) is in the buffer.
   bool inside(int x, int y) => x >= 0 && y >= 0 && x < width && y < height;
 
+  /// The colour at ([x], [y]); transparent outside the buffer.
   int get(int x, int y) => inside(x, y) ? pixels[y * width + x] : 0;
 
+  /// Sets ([x], [y]) to [color]; nothing outside the buffer.
   void set(int x, int y, int color) {
     if (inside(x, y)) pixels[y * width + x] = color;
   }
 
+  /// Sets every pixel to [color].
   void fill(int color) => pixels.fillRange(0, pixels.length, color);
 
+  /// Makes every pixel transparent.
   void clear() => fill(Argb.transparent);
 
+  /// Whether every pixel is transparent.
   bool get isBlank {
     for (final p in pixels) {
       if (Argb.alpha(p) != 0) return false;
@@ -161,6 +52,7 @@ class PixelBuffer {
     return true;
   }
 
+  /// A copy with pixels of its own.
   PixelBuffer copy() =>
       PixelBuffer.of(width, height, Uint32List.fromList(pixels));
 
@@ -224,6 +116,7 @@ class PixelBuffer {
     return maxX < 0 ? IntRect.empty : IntRect(minX, minY, maxX + 1, maxY + 1);
   }
 
+  /// A copy mirrored left to right.
   PixelBuffer flippedHorizontally() {
     final out = PixelBuffer(width, height);
     for (var y = 0; y < height; y++) {
@@ -234,6 +127,7 @@ class PixelBuffer {
     return out;
   }
 
+  /// A copy mirrored top to bottom.
   PixelBuffer flippedVertically() {
     final out = PixelBuffer(width, height);
     for (var y = 0; y < height; y++) {
@@ -283,6 +177,7 @@ class PixelBuffer {
     return out;
   }
 
+  /// Whether [other] is the same size with the same pixels.
   bool sameAs(PixelBuffer other) {
     if (other.width != width || other.height != height) return false;
     for (var i = 0; i < pixels.length; i++) {

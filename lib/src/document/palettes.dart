@@ -1,15 +1,21 @@
+import 'argb.dart';
 import 'pixel_buffer.dart';
 
 /// A named list of colours.
 class NamedPalette {
+  /// The palette [name] of [colors].
   const NamedPalette(this.name, this.colors);
 
+  /// What it is called in the Palette menu.
   final String name;
+
+  /// Its colours, as `0xAARRGGBB`.
   final List<int> colors;
 }
 
 /// Palettes to start from, and the file formats palettes travel in.
 abstract final class Palettes {
+  /// PICO-8's 16 colours.
   static const NamedPalette pico8 = NamedPalette('PICO-8', [
     0xFF000000, 0xFF1D2B53, 0xFF7E2553, 0xFF008751, //
     0xFFAB5236, 0xFF5F574F, 0xFFC2C3C7, 0xFFFFF1E8,
@@ -17,6 +23,7 @@ abstract final class Palettes {
     0xFF29ADFF, 0xFF83769C, 0xFFFF77A8, 0xFFFFCCAA,
   ]);
 
+  /// GrafxKid's Sweetie 16.
   static const NamedPalette sweetie16 = NamedPalette('Sweetie 16', [
     0xFF1A1C2C, 0xFF5D275D, 0xFFB13E53, 0xFFEF7D57, //
     0xFFFFCD75, 0xFFA7F070, 0xFF38B764, 0xFF257179,
@@ -24,6 +31,7 @@ abstract final class Palettes {
     0xFFF4F4F4, 0xFF94B0C2, 0xFF566C86, 0xFF333C57,
   ]);
 
+  /// DawnBringer's 16 colours.
   static const NamedPalette db16 = NamedPalette('DawnBringer 16', [
     0xFF140C1C, 0xFF442434, 0xFF30346D, 0xFF4E4A4E, //
     0xFF854C30, 0xFF346524, 0xFFD04648, 0xFF757161,
@@ -31,6 +39,7 @@ abstract final class Palettes {
     0xFFD2AA99, 0xFF6DC2CA, 0xFFDAD45E, 0xFFDEEED6,
   ]);
 
+  /// DawnBringer's 32 colours: what a new sprite starts with.
   static const NamedPalette db32 = NamedPalette('DawnBringer 32', [
     0xFF000000, 0xFF222034, 0xFF45283C, 0xFF663931, //
     0xFF8F563B, 0xFFDF7126, 0xFFD9A066, 0xFFEEC39A,
@@ -42,6 +51,7 @@ abstract final class Palettes {
     0xFFD95763, 0xFFD77BBA, 0xFF8F974A, 0xFF8A6F30,
   ]);
 
+  /// Endesga's 32 colours.
   static const NamedPalette endesga32 = NamedPalette('Endesga 32', [
     0xFFBE4A2F, 0xFFD77643, 0xFFEAD4AA, 0xFFE4A672, //
     0xFFB86F50, 0xFF733E39, 0xFF3E2731, 0xFFA22633,
@@ -53,10 +63,12 @@ abstract final class Palettes {
     0xFFB55088, 0xFFF6757A, 0xFFE8B796, 0xFFC28569,
   ]);
 
+  /// The original Game Boy's four greens.
   static const NamedPalette gameboy = NamedPalette('Game Boy', [
     0xFF0F380F, 0xFF306230, 0xFF8BAC0F, 0xFF9BBC0F, //
   ]);
 
+  /// Every palette above, in the order the Palette menu lists them.
   static const List<NamedPalette> presets = [
     db32,
     endesga32,

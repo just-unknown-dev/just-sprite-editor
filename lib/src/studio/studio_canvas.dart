@@ -8,75 +8,40 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:just_signals/just_signals.dart';
+import 'package:just_editor_core/kit.dart';
 
-import '../document/io/sheet_export.dart';
-import '../document/pixel_buffer.dart';
-import '../document/raster.dart';
-import 'studio_session.dart';
-import 'studio_theme.dart';
-import 'studio_tools.dart';
+import '../document/document.dart';
+import 'pixel_images.dart';
+import 'sprite_studio_session.dart';
+import 'tools/pixel_tools.dart';
 
-/// Turns pixels into something the GPU can draw. The bytes are premultiplied
-/// on the way, which is what the engine's raw RGBA upload expects.
-Future<ui.Image> imageFromPixels(PixelBuffer buffer) {
-  final bytes = Uint8List(buffer.pixels.length * 4);
-  for (var i = 0, o = 0; i < buffer.pixels.length; i++, o += 4) {
-    final c = buffer.pixels[i];
-    final a = (c >> 24) & 0xFF;
-    bytes[o] = (((c >> 16) & 0xFF) * a + 127) ~/ 255;
-    bytes[o + 1] = (((c >> 8) & 0xFF) * a + 127) ~/ 255;
-    bytes[o + 2] = ((c & 0xFF) * a + 127) ~/ 255;
-    bytes[o + 3] = a;
-  }
-  final done = Completer<ui.Image>();
-  ui.decodeImageFromPixels(
-    bytes,
-    buffer.width,
-    buffer.height,
-    ui.PixelFormat.rgba8888,
-    done.complete,
-  );
-  return done.future;
-}
+/// The canvas's own colours: what a pixel editor shows whatever the
+/// editor's theme is — the transparency checks, the pixel grid, the onion
+/// skin's tints.
+@internal
+abstract final class CanvasColors {
+  /// The light squares behind transparent pixels; a swatch's ground too.
+  static const Color checkerLight = Color(0xFF3B3838);
 
-/// Decodes an image file's bytes into straight-alpha pixels.
-///
-/// Throws [FormatException] for an image too big to open
-/// ([SheetImporter.checkImportSize]) — found from its header, before any
-/// of it is decoded.
-Future<PixelBuffer> pixelsFromImageBytes(List<int> bytes) async {
-  final buffer = await ui.ImmutableBuffer.fromUint8List(
-    Uint8List.fromList(bytes),
-  );
-  ui.ImageDescriptor? descriptor;
-  ui.Codec? codec;
-  ui.Image? image;
-  try {
-    descriptor = await ui.ImageDescriptor.encoded(buffer);
-    SheetImporter.checkImportSize(descriptor.width, descriptor.height);
-    codec = await descriptor.instantiateCodec();
-    image = (await codec.getNextFrame()).image;
-    final data = await image.toByteData(
-      format: ui.ImageByteFormat.rawStraightRgba,
-    );
-    if (data == null) {
-      throw const FormatException('The image could not be read.');
-    }
-    return PixelBuffer.fromRgbaBytes(
-      image.width,
-      image.height,
-      data.buffer.asUint8List(),
-    );
-  } finally {
-    image?.dispose();
-    codec?.dispose();
-    descriptor?.dispose();
-    buffer.dispose();
-  }
+  /// The dark squares behind transparent pixels.
+  static const Color checkerDark = Color(0xFF2D2A2A);
+
+  /// The lines between pixels, zoomed in.
+  static const Color pixelGrid = Color(0x30000000);
+
+  /// The pixels the brush would paint, under the pointer.
+  static const Color hover = Color(0x66FFFFFF);
+
+  /// The onion skin's tint for the frames before this one.
+  static const Color onionBefore = Color(0xFFFF6B6B);
+
+  /// The onion skin's tint for the frames after this one.
+  static const Color onionAfter = Color(0xFF5CA8FF);
 }
 
 /// The drawing surface: the sprite, zoomed, with the active tool under the
 /// pointer.
+@internal
 class StudioCanvas extends StatefulWidget {
   const StudioCanvas({super.key, required this.session});
 
@@ -86,11 +51,27 @@ class StudioCanvas extends StatefulWidget {
   State<StudioCanvas> createState() => StudioCanvasState();
 }
 
+/// The canvas's state: its gestures, for the studio to end or cancel.
+@internal
 class StudioCanvasState extends State<StudioCanvas> {
   SpriteStudioSession get s => widget.session;
 
   /// The frame being drawn, on the GPU.
   ui.Image? _image;
+
+  /// [_image]'s pixels, premultiplied, kept for the next refresh: a stroke
+  /// changes a few pixels a move, and only those are made again — not the
+  /// whole frame from every layer. Good while the frame and the structure
+  /// it was made at are still the session's.
+  _FramePixels? _frame;
+
+  /// How many times the whole frame was composited, rather than a part.
+  @visibleForTesting
+  int fullComposites = 0;
+
+  /// The frame on the GPU, as last made.
+  @visibleForTesting
+  ui.Image? get frameImage => _image;
 
   /// Onion-skin frames on the GPU, by frame id: kept while the document's
   /// structure stays as it was ([SpriteStudioSession.structureRevision]),
@@ -174,6 +155,7 @@ class StudioCanvasState extends State<StudioCanvas> {
   void _dropImages() {
     _image?.dispose();
     _image = null;
+    _frame = null;
     for (final image in _onionCache.values) {
       image.dispose();
     }
@@ -199,6 +181,56 @@ class StudioCanvasState extends State<StudioCanvas> {
       ..scheduleFrame();
   }
 
+  /// The frame [at]'s image: the pixels in [changed] composited again into
+  /// the kept ones when the frame and its structure ([stamp]) are as they
+  /// were, else the whole frame.
+  Future<ui.Image> _frameImage(
+    SpriteDocument doc,
+    int at,
+    int stamp,
+    IntRect? changed,
+  ) {
+    final id = doc.frames[at].id;
+    final w = doc.width, h = doc.height;
+    var frame = _frame;
+    if (frame != null &&
+        changed != null &&
+        frame.frameId == id &&
+        frame.stamp == stamp &&
+        frame.width == w &&
+        frame.height == h) {
+      final r = changed.intersect(IntRect(0, 0, w, h));
+      for (var y = r.top; y < r.bottom; y++) {
+        for (var x = r.left; x < r.right; x++) {
+          _writePremultiplied(
+            frame.rgba,
+            (y * w + x) * 4,
+            doc.pixelAt(at, x, y),
+          );
+        }
+      }
+    } else {
+      fullComposites++;
+      final flat = doc.flatten(at);
+      final rgba = frame != null && frame.width == w && frame.height == h
+          ? frame.rgba
+          : Uint8List(w * h * 4);
+      for (var i = 0; i < flat.pixels.length; i++) {
+        _writePremultiplied(rgba, i * 4, flat.pixels[i]);
+      }
+      _frame = frame = _FramePixels(id, stamp, w, h, rgba);
+    }
+    final done = Completer<ui.Image>();
+    ui.decodeImageFromPixels(
+      frame.rgba,
+      w,
+      h,
+      ui.PixelFormat.rgba8888,
+      done.complete,
+    );
+    return done.future;
+  }
+
   /// Makes the GPU images of the frame (and its onion neighbours). The old
   /// image keeps showing until the new one is ready, so nothing flashes.
   Future<void> _refresh() async {
@@ -222,7 +254,12 @@ class StudioCanvasState extends State<StudioCanvas> {
       final reusable = stamp == _onionStamp
           ? _onionCache
           : const <int, ui.Image>{};
-      final image = await imageFromPixels(doc.flatten(at));
+      final image = await _frameImage(
+        doc,
+        at,
+        stamp,
+        session.takeChangedPixels(),
+      );
       made.add(image);
       final skins = <int, ui.Image>{};
       for (final offset in offsets) {
@@ -240,6 +277,9 @@ class StudioCanvasState extends State<StudioCanvas> {
         for (final i in made) {
           i.dispose();
         }
+        // What it composited is not on screen: the next refresh makes
+        // the whole frame again.
+        _frame = null;
         if (mounted) _again = true;
         return;
       }
@@ -504,6 +544,7 @@ Rect _visible(Rect sprite, Size size) => sprite.intersect(Offset.zero & size);
 
 /// The work area, and the checkerboard under the sprite — only the squares
 /// in view, however large the sprite and however far it is zoomed.
+@internal
 @visibleForTesting
 class BackdropPainter extends CustomPainter {
   BackdropPainter({
@@ -524,7 +565,7 @@ class BackdropPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    canvas.drawRect(Offset.zero & size, Paint()..color = StudioTheme.workArea);
+    canvas.drawRect(Offset.zero & size, Paint()..color = EditorTheme.panelBg);
     final sprite = origin & Size(width * zoom, height * zoom);
     final shown = _visible(sprite, size);
     if (shown.isEmpty) return;
@@ -532,8 +573,8 @@ class BackdropPainter extends CustomPainter {
     // Two sprite pixels to a square at least when zoomed out, so it never
     // competes with the art.
     final cell = zoom * (zoom >= 8 ? 1 : (8 / zoom).ceil());
-    final dark = Paint()..color = StudioTheme.checkerDark;
-    canvas.drawRect(shown, Paint()..color = StudioTheme.checkerLight);
+    final dark = Paint()..color = CanvasColors.checkerDark;
+    canvas.drawRect(shown, Paint()..color = CanvasColors.checkerLight);
     final x0 = ((shown.left - sprite.left) / cell).floor();
     final x1 = ((shown.right - sprite.left) / cell).ceil();
     final y0 = ((shown.top - sprite.top) / cell).floor();
@@ -593,8 +634,8 @@ class _SpritePainter extends CustomPainter {
     for (final entry in onion.entries) {
       // Frames before are warm, frames after are cool, fainter with distance.
       final tint = entry.key < 0
-          ? StudioTheme.onionBefore
-          : StudioTheme.onionAfter;
+          ? CanvasColors.onionBefore
+          : CanvasColors.onionAfter;
       canvas.drawImageRect(
         entry.value,
         src,
@@ -655,7 +696,7 @@ class _OverlayPainter extends CustomPainter {
 
     if (showGrid && zoom >= 8 && !shown.isEmpty) {
       final line = Paint()
-        ..color = StudioTheme.pixelGrid
+        ..color = CanvasColors.pixelGrid
         ..strokeWidth = 1;
       // Only the lines in view.
       final x0 = math.max(1, ((shown.left - sprite.left) / zoom).floor());
@@ -681,11 +722,11 @@ class _OverlayPainter extends CustomPainter {
       sprite.inflate(0.5),
       Paint()
         ..style = PaintingStyle.stroke
-        ..color = StudioTheme.border,
+        ..color = EditorTheme.borderStrong,
     );
 
     final axis = Paint()
-      ..color = StudioTheme.accent.withValues(alpha: 0.7)
+      ..color = EditorTheme.primaryBright.withValues(alpha: 0.7)
       ..strokeWidth = 1;
     if (symmetry == Symmetry.horizontal || symmetry == Symmetry.both) {
       final x = sprite.center.dx;
@@ -764,7 +805,7 @@ class _HoverPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final at = hover.value;
     if (at == null) return;
-    final paint = Paint()..color = StudioTheme.hover;
+    final paint = Paint()..color = CanvasColors.hover;
     for (final b in Raster.brush(brush)) {
       canvas.drawRect(
         Rect.fromLTWH(
@@ -784,4 +825,25 @@ class _HoverPainter extends CustomPainter {
       old.origin != origin ||
       old.zoom != zoom ||
       old.brush != brush;
+}
+
+/// The frame's pixels as the GPU takes them, and what they were made from.
+class _FramePixels {
+  _FramePixels(this.frameId, this.stamp, this.width, this.height, this.rgba);
+
+  final int frameId;
+  final int stamp;
+  final int width;
+  final int height;
+  final Uint8List rgba;
+}
+
+/// Writes straight-alpha [argb] at [o] in [rgba], premultiplied — what the
+/// engine's raw RGBA upload expects ([imageFromPixels] does the same).
+void _writePremultiplied(Uint8List rgba, int o, int argb) {
+  final a = (argb >> 24) & 0xFF;
+  rgba[o] = (((argb >> 16) & 0xFF) * a + 127) ~/ 255;
+  rgba[o + 1] = (((argb >> 8) & 0xFF) * a + 127) ~/ 255;
+  rgba[o + 2] = ((argb & 0xFF) * a + 127) ~/ 255;
+  rgba[o + 3] = a;
 }

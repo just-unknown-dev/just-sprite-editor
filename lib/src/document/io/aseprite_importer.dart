@@ -3,8 +3,10 @@ import 'dart:typed_data';
 
 import 'package:just_deflate/just_deflate.dart';
 
+import '../argb.dart';
 import '../pixel_buffer.dart';
 import '../sprite_document.dart';
+import '../sprite_tag.dart';
 
 /// Reads Aseprite's own files (`.ase`, `.aseprite`) into a [SpriteDocument]:
 /// layers, cels, frame durations, tags and the palette.
@@ -359,6 +361,22 @@ class AsepriteImporter {
 
     if (doc.layers.isEmpty) doc.addLayer(name: 'Layer 1');
     if (doc.frames.isEmpty) doc.addFrame();
+    // Aseprite lets two tags share a name; a clip is known by its name, so
+    // the second would stand in for the first in the atlas — its frames,
+    // its loop, its events. Each gets a name of its own, as the studio's
+    // own new tags do.
+    final names = <String>{};
+    for (final t in tags) {
+      if (names.add(t.name)) continue;
+      var unique = t.name, n = 2;
+      while (names.contains(unique) || tags.any((o) => o.name == unique)) {
+        unique = '${t.name}$n';
+        n++;
+      }
+      _warn('Two tags were called "${t.name}": the second is "$unique".');
+      t.name = unique;
+      names.add(unique);
+    }
     doc.tags.addAll(tags);
     final last = doc.frames.length - 1;
     for (final t in doc.tags) {

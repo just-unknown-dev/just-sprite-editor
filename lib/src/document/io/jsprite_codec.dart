@@ -3,17 +3,24 @@ import 'dart:typed_data';
 
 import 'package:just_deflate/just_deflate.dart';
 
+import '../argb.dart';
 import '../pixel_buffer.dart';
+import '../sheet_export_options.dart';
 import '../sprite_document.dart';
-import 'sheet_options.dart';
+import '../sprite_tag.dart';
 
 /// The studio's own project file: everything editable — layers, cels, tags,
 /// palette — kept intact. JSON, so it diffs and merges as text where it can;
 /// each cel is its content rectangle, deflated and base64'd.
 abstract final class JspriteCodec {
+  /// The version of the `.jsprite` format this writes.
   static const int formatVersion = 1;
+
+  /// A sprite project's file ending, without the dot.
   static const String extension = 'jsprite';
 
+  /// [doc] as `.jsprite` text: every layer, frame, tag, cel and the
+  /// palette.
   static String encode(SpriteDocument doc) =>
       const JsonEncoder.withIndent(' ').convert(toJson(doc));
 

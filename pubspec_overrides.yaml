@@ -26,3 +26,15 @@ dependency_overrides:
     path: ../../packages/just_asset_store
   just_core_cli:
     path: ../../packages/just_core_cli
+  just_colours:
+    path: ../../packages/just_colours
+  just_dart:
+    path: ../../packages/just_dart
+  just_debugger:
+    path: ../../packages/just_debugger
+  just_deflate:
+    path: ../../packages/just_deflate
+  just_gamepads:
+    path: ../../packages/just_gamepads
+  just_zstd:
+    path: ../../packages/just_zstd
