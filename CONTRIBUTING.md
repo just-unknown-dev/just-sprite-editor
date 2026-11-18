@@ -34,19 +34,19 @@ A bug report should have:
 - a clear title;
 - steps to reproduce, and what you expected instead of what happened;
 - the output of `flutter --version`, and your operating system;
-- which editor it was, the Sprite Studio or the animator graph editor, and whether it was open inside `just_game_engine_editor` or as a widget (`SpriteStudio`, `AnimatorGraphEditor`) in your own app;
-- the file that shows the problem: the `.jsprite` or `.animator.json`, or the `.png`, `.ase` or `.aseprite` you imported. For an export bug, also the `.png` and `.json` the studio wrote beside the project;
+- whether the studio was open inside `just_game_engine_editor` or as a `SpriteStudio` widget in your own app;
+- the file that shows the problem: the `.jsprite`, or the `.png`, `.ase` or `.aseprite` you imported. For an export bug, also the `.png` and `.json` the studio wrote beside the project;
 - for a drawing bug, the tool and its options (brush size, pixel-perfect, symmetry, filled shapes, contiguous fill), and whether a selection was active;
 - for a visual bug, a screenshot and the zoom.
 
 Some bugs belong in a neighbouring package:
 
-- A sprite that plays wrongly in a game, although the exported `.json` is right, belongs in [just_game_engine](https://github.com/just-unknown-dev/just-game-engine/issues): its atlas loader, `SpriteAnimationComponent` and `AnimatorComponent`.
-- An `.animator.json` that does not load, or loads wrongly, belongs in [just_game_engine_formats](https://github.com/just-unknown-dev/just-game-engine-formats/issues), which owns `AnimatorGraph` and its format.
+- A sprite that plays wrongly in a game, although the exported `.json` is right, belongs in [just_game_engine](https://github.com/just-unknown-dev/just-game-engine/issues): its atlas loader and `SpriteAnimationComponent`.
+- An animator graph — the `.animator.json` that picks a sprite's clip — belongs in [just_animator_editor](https://github.com/just-unknown-dev/just-animator-editor/issues), the Animator, which edits it.
 - Data that `just_deflate` packs or unpacks wrongly on its own belongs in [just_deflate](https://github.com/just-unknown-dev/just-deflate/issues).
 - A bug in the engine editor around the workspaces, such as their dialog, the play toolbar or the Assets dock, belongs in `just_game_engine_editor`. A bug in the look the studio borrows — a button, a field, the header, the unsaved-changes dialog — or in `ProjectFiles` and `PackageAssetPaths` belongs in `just_editor_core`.
 
-For a feature, open an issue labelled **`enhancement`** that describes the problem it solves and how it should behave. The package's scope is drawing and animating pixel-art sprites for `just_game_engine`: the `.jsprite` project, the sheet and atlas export, imports (PNG, sheets, Aseprite), GIF export, the animator graph editor, and the module for `just_game_engine_editor`. Playing sprites in a game is `just_game_engine`'s job, and the `.animator.json` format is `just_game_engine_formats`'. The README's *Not here yet* list names features we know are missing. A change to the `.jsprite` format or to what the export writes affects saved sprites and the games that load them, so open the issue first and agree the approach before you write it.
+For a feature, open an issue labelled **`enhancement`** that describes the problem it solves and how it should behave. The package's scope is drawing and animating pixel-art sprites for `just_game_engine`: the `.jsprite` project, the sheet and atlas export, imports (PNG, sheets, Aseprite), GIF export, and the module for `just_game_engine_editor`. Playing sprites in a game is `just_game_engine`'s job, and choosing which clip plays is the Animator's (`just_animator_editor`). The README's *Not here yet* list names features we know are missing. A change to the `.jsprite` format or to what the export writes affects saved sprites and the games that load them, so open the issue first and agree the approach before you write it.
 
 ---
 
@@ -59,7 +59,7 @@ For a feature, open an issue labelled **`enhancement`** that describes the probl
 
 Those are this package's own limits; Flutter 3.47.1 is `just_game_engine`'s and `just_editor_core`'s (Flutter GPU, `just_box_2d` and `just_jolt`). Its dependencies ask for a newer Dart too: `just_inputs`, which the engine depends on, needs Dart 3.12.0 or later.
 
-There is no app to run here: you work on the package and its tests. To try a change in the engine editor, add the package to a game's `dev_dependencies` with a `path:` to your clone, and register `SpriteStudioModule()` as the [README](README.md) shows. `SpriteStudio` and `AnimatorGraphEditor` are ordinary widgets too, and run without the engine editor.
+There is no app to run here: you work on the package and its tests. To try a change in the engine editor, add the package to a game's `dev_dependencies` with a `path:` to your clone, and register `SpriteStudioModule()` as the [README](README.md) shows. `SpriteStudio` is an ordinary widget too, and runs without the engine editor.
 
 ```bash
 git clone https://github.com/just-unknown-dev/just-sprite-editor.git just_sprite_editor
@@ -97,23 +97,22 @@ No other `just_*` package depends on this one. Games add it as a dev dependency,
 
 ## How the Package Fits Together
 
-`lib/src/` is cut by feature, one folder each, in layers: a feature imports its own layer or the ones below, never one above, and the two editors import neither the other.
+`lib/src/` is cut by feature, one folder each, in layers: a feature imports its own layer or the ones below, never one above.
 
 | Layer | Folder | Contents |
 |------|--------|----------|
 | 1 | `lib/src/document/` | `SpriteDocument`, `SpriteLayer`, `SpriteFrame` and `DocumentStructure`; `SpriteTag` and `SpriteEvent`; `DocumentEditor` and `CelStroke` (undo), with its commands in `document_commands.dart` (internal); `PixelBuffer`, `IntRect` and `Argb`; `Raster` and `SelectionMask` (drawing); `Palettes`; `SheetExportOptions` |
 | 1 | `lib/src/document/io/` | `JspriteCodec`, `SheetExporter`, `SheetImporter`, `PngEncoder`, `GifEncoder` and `AsepriteImporter` |
 | 2 | `lib/src/studio/` | The Sprite Studio: `SpriteStudio`, `SpriteStudioSession`, the tools (`tools/`: `PixelTool`, `PixelTools`, `StudioActions`), `imageFromPixels` / `pixelsFromImageBytes`; internal: `StudioCanvas`, `SpriteLibrary`, the file names, and the panels (`panels/`: colour, layers, tool strip and options, timeline, tag dialog, sprite list) |
-| 2 | `lib/src/animator/` | The Animator: `AnimatorGraphEditor`, `AnimatorGraphSession`, `AnimatorGraphSelection`; internal: the graph canvas, the inspector, the parameters panel and the fields they share |
-| 3 | `lib/src/module/` | `SpriteStudioModule`: both editors as workspaces of `just_game_engine_editor`; internal: the Assets dock actions and the two prefabs |
+| 3 | `lib/src/module/` | `SpriteStudioModule`: the studio as a workspace of `just_game_engine_editor`; internal: the Assets dock actions and the two prefabs |
 
 | Library | Exports |
 |---------|---------|
 | `lib/document.dart` | The document core (`src/document/document.dart`): no widgets and no `dart:io` |
-| `lib/just_sprite_editor.dart` | The core, the studio and the animator |
+| `lib/just_sprite_editor.dart` | The core and the studio |
 | `lib/editor.dart` | The module (`src/module/module.dart`) |
 
-Each folder has one barrel, `<folder>/<folder>.dart`, exporting what it offers; a file no barrel exports marks its public names `@internal`. `just_store.json` is the Asset Store manifest: an `editor-extension` whose module is `SpriteStudioModule`, with `editorOnlyLibraries: ["*"]`, so none of it may reach a release build. Tests mirror `lib/src/`: `test/document/`, `test/studio/`, `test/animator/`, `test/module/`.
+Each folder has one barrel, `<folder>/<folder>.dart`, exporting what it offers; a file no barrel exports marks its public names `@internal`. `just_store.json` is the Asset Store manifest: an `editor-extension` whose module is `SpriteStudioModule`, with `editorOnlyLibraries: ["*"]`, so none of it may reach a release build. Tests mirror `lib/src/`: `test/document/`, `test/studio/`, `test/module/`.
 
 `test/library_layout_test.dart` checks all of this from the files' directives: every file exported or internal, only barrels export, the layers and no loops between features, the document core plain Dart, and only the module naming the editor's module contract.
 
@@ -125,11 +124,10 @@ A few rules hold the package together. Keep them:
 - **Pixels are `0xAARRGGBB` ints with straight alpha in memory (`Argb`), and RGBA bytes in a file**, each cel deflated and base64'd, so a file reads the same on any machine.
 - **Layer and frame ids are stable.** They come from the document's counter, never from a position, and cels are keyed by layer id and frame id. A codec that rebuilds a document calls `reserveIds`, so new ids never collide with loaded ones.
 - **What the studio exports is what the game loads.** Saving writes `name.jsprite`, `name.png` and `name.json` side by side, and keeps an imported sheet once as `name.original.png`. The atlas is Aseprite's JSON format. `meta.app` must contain "aseprite", because the engine picks its parser by that word. What that format cannot say (a clip that does not loop, frame events) goes under `meta.just`. A new key the game should read needs the engine's atlas loader to read it too.
-- **The animator graph format belongs to `just_game_engine_formats`.** `AnimatorGraphSession` edits an immutable `AnimatorGraph` from `just_game_engine_formats` and saves it with `encode()`; the format's version rules live there. Renaming a state follows through its transitions and the entry; renaming a parameter follows through the conditions and blend trees that read it.
 - **A tool is a class.** Each drawing tool is a `PixelTool`, with an entry in `PixelTools.of` and in the `StudioTool` enum (its label and shortcut letter). A tool's `cancel` leaves no trace.
-- **The studio runs without the engine editor.** `SpriteStudio` and `AnimatorGraphEditor` take their paths and callbacks through their constructors. They draw with `just_editor_core`'s kit (`EditorTheme`, `WorkspaceHeader`, `WorkspaceKeyScope`, `EditorIconButton`, `showEditorPrompt`, `showEditorConfirm`, `mayLeaveUnsaved`, `CommitTextField`), and write through its `ProjectFiles` and `PackageAssetPaths` — never a copy of their own. Workspaces, asset actions, the toolbar button and prefabs belong in `lib/src/module/`.
+- **The studio runs without the engine editor.** `SpriteStudio` takes its paths and callbacks through its constructor. It draws with `just_editor_core`'s kit (`EditorTheme`, `WorkspaceHeader`, `WorkspaceKeyScope`, `EditorIconButton`, `showEditorPrompt`, `showEditorConfirm`, `mayLeaveUnsaved`, `CommitTextField`), and writes through its `ProjectFiles` and `PackageAssetPaths` — never a copy of its own. Workspaces, asset actions, the toolbar button and prefabs belong in `lib/src/module/`.
 - **The store's names are fixed.** `just_store.json` names `SpriteStudioModule` in `package:just_sprite_editor/editor.dart`, and the store's generated `store_modules.g.dart` calls `SpriteStudioModule()`. Keep the class, the library and a constructor that needs no arguments. Keep `version` in `just_store.json` equal to the one in `pubspec.yaml`, and its `requires` at the engine and editor versions `pubspec.yaml` needs: the Asset Store refuses a package whose versions differ.
-- **Files only where they may go.** The studio and the animator read a package's asset (`packages/<name>/…`) from where the package is, and write nothing in pub's shared cache or outside the project: `whyNotWritable` says why, and a save throws.
+- **Files only where they may go.** The studio reads a package's asset (`packages/<name>/…`) from where the package is, and write nothing in pub's shared cache or outside the project: `whyNotWritable` says why, and a save throws.
 
 ---
 
@@ -209,7 +207,7 @@ We use [Conventional Commits](https://www.conventionalcommits.org/):
 | `test` | Adding or updating tests |
 | `chore` | Build process, tooling, dependencies |
 
-Use the area as the scope: `document`, `io` (the files read and written), `studio`, `tools`, `timeline`, `animator` or `module`. Mark a change that breaks the public API or the `.jsprite` format with `!` and a `BREAKING CHANGE:` footer.
+Use the area as the scope: `document`, `io` (the files read and written), `studio`, `tools`, `timeline` or `module`. Mark a change that breaks the public API or the `.jsprite` format with `!` and a `BREAKING CHANGE:` footer.
 
 **Examples:**
 ```

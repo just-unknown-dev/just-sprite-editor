@@ -1,5 +1,5 @@
 name: just_sprite_editor
-description: "A pixel-art sprite editor and animator: layers, frames, tags, onion skin, an animation state-machine graph, and an editor module for just_game_engine_editor."
+description: "A pixel-art sprite editor: layers, frames, tags, onion skin, Aseprite import, GIF export, and an editor module for just_game_engine_editor."
 version: 0.2.0-beta.1
 homepage: https://github.com/just-unknown-dev/just-sprite-editor
 repository: https://github.com/just-unknown-dev/just-sprite-editor
@@ -29,15 +29,14 @@ dependencies:
   file_selector: ^1.1.0
 
   # The editor's module contract (lib/src/module/), and the kit the studio
-  # and the animator draw with: the theme, the workspace header and keys,
-  # dialogs, fields, and the project's files (ProjectFiles,
-  # PackageAssetPaths).
+  # draws with: the theme, the workspace header and keys, dialogs, fields,
+  # and the project's files (ProjectFiles, PackageAssetPaths).
   #
   # Like file_selector, design-time only: every library of this package is
   # (just_store.json bans them all from a game's code), and the store adds
   # the package to a game as a dev dependency, so neither reaches a release
   # build.
-  just_editor_core: ^0.1.0
+  just_editor_core: ^0.2.0
 
 dev_dependencies:
   flutter_test:

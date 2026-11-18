@@ -1,6 +1,6 @@
 # Just Sprite Editor
 
-A pixel-art sprite editor and animator for `just_game_engine`, in the spirit of Aseprite: layers, frames, tags, onion skin — plus a node graph for the animation state machine that decides which clip plays. It opens inside `just_game_engine_editor` as a large dialog over the level (full screen is a button away), and what it saves is plain data the engine loads. None of it ships in your game.
+A pixel-art sprite editor for `just_game_engine`, in the spirit of Aseprite: layers, frames, tags, onion skin. It opens inside `just_game_engine_editor` as a large dialog over the level (full screen is a button away), and what it saves is plain data the engine loads. None of it ships in your game. The animation state machine that decides which clip plays is edited in the Animator (`just_animator_editor`).
 
 It is made for pixel art: up to about 512 × 512 the canvas keeps up with the pen. A stroke composites again only the pixels it changes, but each move still hands the whole frame to the GPU, so a canvas can be as large as 2048 × 2048 while past 1024 or so the picture may fall behind the stroke — draw small and use the export's 2–4× scale instead.
 
@@ -14,11 +14,11 @@ Saving `assets/sprites/hero.jsprite` writes three files side by side:
 | `hero.png` | The sprite sheet | The game |
 | `hero.json` | The atlas: where each frame is, how long it shows, the clips | The game |
 
-The atlas is Aseprite's JSON export format, so anything that reads that reads this. What that format cannot say — a clip that plays once, frame events — is under `meta.just`. An animator graph is a fourth file, `hero.animator.json`.
+The atlas is Aseprite's JSON export format, so anything that reads that reads this. What that format cannot say — a clip that plays once, frame events — is under `meta.just`. The graph that picks a character's clip is a `.animator.json` the Animator saves.
 
 Each file is written whole or not at all (through the editor's own `ProjectFiles`), so a save that fails half-way leaves the old one. A new sprite is offered a name nothing else has, and the studio asks before it writes over another sprite, or over an atlas it did not write itself.
 
-A package's sprite or graph, keyed `packages/<name>/…` as the game loads it, opens from wherever the package is — an Asset Store item's folder, a checkout beside the game, pub's cache. One in pub's cache is shared by every project and is read-only: the studio and the animator say so when it opens and refuse to save it; copy it into the project to change it. Neither writes a path that leaves the project.
+A package's sprite, keyed `packages/<name>/…` as the game loads it, opens from wherever the package is — an Asset Store item's folder, a checkout beside the game, pub's cache. One in pub's cache is shared by every project and is read-only: the studio says so when it opens and refuses to save it; copy it into the project to change it. It never writes a path that leaves the project.
 
 ## Adding it to the editor
 
@@ -43,7 +43,7 @@ flutter:
     - assets/sprites/
 ```
 
-You get a brush button on the play toolbar, **Edit in Sprite Studio** on images in the Assets dock (double-click works too), **New sprite** and **New animator graph** on the sprites folder or any folder in it — the new file is saved in the folder you chose — and two prefabs in the Level Designer: *Animated sprite* and *Animated character*.
+You get a brush button on the play toolbar, **Edit in Sprite Studio** on images in the Assets dock (double-click works too), **New sprite** on the sprites folder or any folder in it — the new file is saved in the folder you chose — and two prefabs in the Level Designer: *Animated sprite* and *Animated character*.
 
 ## Showing a sprite in the game
 
@@ -56,30 +56,14 @@ world.createEntityWithComponents([
 ]);
 ```
 
-`clip` is a tag from the studio's timeline. Change it with `switchClip('run')`, or let a graph do it:
+`clip` is a tag from the studio's timeline. Change it with `switchClip('run')`, or let a graph made in the Animator (`just_animator_editor`) do it:
 
 ```dart
 AnimatorComponent(
-  graphPath: 'assets/sprites/hero.animator.json',
+  graphPath: 'assets/animators/hero.animator.json',
   faceVelocity: true, // flip the sprite to face where it is going
 ),
 ```
-
-## The animator graph
-
-States play a clip each. Transitions are arrows, taken when all their conditions hold; **Any State** leads somewhere from wherever the machine is; **exit time** waits for the clip before leaving. Conditions test parameters — and a parameter can be *bound*, so it fills itself in from the entity:
-
-| Binding | From |
-|---|---|
-| `velocityX`, `velocityY`, `speed`, `speedX`, `speedY` | `VelocityComponent` |
-| `health`, `healthFraction`, `alive` | `HealthComponent` |
-| `grounded`, `rising`, `falling`, `justLanded`, `invulnerable` | `just_platformer_kit` |
-
-Anything else your game sets itself: `animator.setTrigger('attack')`. Your own bindings are one line: `engine.context.animatorBindings.register('ammo', (e) => …)`. While the game plays in the editor, the state an entity is in is lit on the graph.
-
-A state can also **blend by a parameter**: a blend tree over one or two number parameters, each motion a clip at a threshold (or a point). A 3-D model crossfades its motions; a sprite plays the heaviest one. A transition's **Blend (s)** is how long a 3-D model crossfades into the next state; a sprite always cuts. The clips offered come from the graph's **Clips from**: an atlas (`hero.json`) or a 3-D model (`hero.glb`, `hero.gltf`).
-
-The clips offered are the ones a game playing the atlas or model has: the atlas is read by the engine's own parser, and a model's clips are named by the engine's `modelClipNamesOf`, so a tag over frames the atlas lacks, an atlas the engine does not take tags from, or a model animation that moves no node, offers none. A state that plays a clip the source does not have is counted among the problems in the header. Renaming a state that plays the clip of its own name keeps it playing that clip. Number fields take only numbers a file can hold — not `Infinity`, `NaN` or `1e400`. A parameter's **Starts at** sets the value it begins with, and changing its type keeps that value as the new type reads it. A file with two states (or parameters) of one name — written by hand, or merged — is edited by the first of each, as the engine plays it, and **Rename duplicates** in the header gives the others names of their own.
 
 ## Drawing
 
@@ -106,7 +90,7 @@ Pixel-perfect strokes, mirror drawing on either axis, filled shapes and contiguo
 
 ## Using the parts on their own
 
-`package:just_sprite_editor/document.dart` is the core with no widgets in it: `SpriteDocument`, `DocumentEditor` (undo), `Raster`, `JspriteCodec`, `SheetExporter`, `AsepriteImporter`, `GifEncoder`, `PngEncoder`. It is pure Dart, with no `dart:io`, and it is what `tool/make_player_sprite.dart` in the platformer template uses to draw its sample player from a script. `SpriteStudio` and `AnimatorGraphEditor` are ordinary widgets and run without the game editor (they use `just_editor_core`'s keys and fields).
+`package:just_sprite_editor/document.dart` is the core with no widgets in it: `SpriteDocument`, `DocumentEditor` (undo), `Raster`, `JspriteCodec`, `SheetExporter`, `AsepriteImporter`, `GifEncoder`, `PngEncoder`. It is pure Dart, with no `dart:io`, and it is what `tool/make_player_sprite.dart` in the platformer template uses to draw its sample player from a script. `SpriteStudio` is an ordinary widget and runs without the game editor (it uses `just_editor_core`'s keys and fields).
 
 Palette files are the core's too: `Palettes.parse` reads `.gpl`, JASC `.pal` and `.hex`, and `Palettes.toGpl` writes a GIMP palette. The studio's Palette panel does not load or save them yet.
 
@@ -114,4 +98,4 @@ Every library of this package is design-time only, the document core included: t
 
 ## Not here yet
 
-Lasso and magic-wand selection, layer blend modes, gradients and dithering inks, tiled mode, custom brushes, reference layers, a true indexed colour mode, and animator layers.
+Lasso and magic-wand selection, layer blend modes, gradients and dithering inks, tiled mode, custom brushes, reference layers, and a true indexed colour mode.

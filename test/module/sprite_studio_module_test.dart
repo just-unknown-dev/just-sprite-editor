@@ -1,4 +1,4 @@
-// The module that puts the studio and the animator in the game editor:
+// The module that puts the studio in the game editor:
 // what it offers for which files, where "New" makes a file, and what it
 // hands the editor back.
 
@@ -47,22 +47,17 @@ void main() {
     expect(module, isA<EditorModule>());
   });
 
-  test('the module opens animator graphs in their own workspace', () {
+  test('animator graphs are left to the Animator (just_animator_editor)', () {
     final module = SpriteStudioModule();
-    final byId = {for (final w in module.workspaces) w.id: w};
-    final graph = byId[SpriteStudioModule.animatorWorkspaceId]!;
-    final sprite = byId[SpriteStudioModule.workspaceId]!;
-    const path = 'assets/sprites/hero.animator.json';
-    expect(graph.matchOf(path), greaterThan(sprite.matchOf(path)));
+    const path = 'assets/animators/hero.animator.json';
+    expect(module.workspaces.map((w) => w.matchOf(path)), everyElement(0));
     expect(
-      module.assetActions
-          .where((a) => a.appliesTo(path, isDirectory: false))
-          .map((a) => a.id),
-      ['sprite_studio.edit_animator'],
+      module.assetActions.where((a) => a.appliesTo(path, isDirectory: false)),
+      isEmpty,
     );
   });
 
-  group('New sprite and New animator graph', () {
+  group('New sprite', () {
     late SpriteStudioModule module;
     late EditorScope scope;
     setUp(() {
@@ -76,19 +71,10 @@ void main() {
 
     test('are offered on the sprite folder and in it, not on a folder '
         'that only starts with its name', () {
-      for (final id in ['sprite_studio.new', 'sprite_studio.new_animator']) {
-        final a = action(id);
-        expect(a.appliesTo('assets/sprites', isDirectory: true), isTrue);
-        expect(
-          a.appliesTo('assets/sprites/enemies', isDirectory: true),
-          isTrue,
-        );
-        expect(
-          a.appliesTo('assets/sprites_old', isDirectory: true),
-          isFalse,
-          reason: id,
-        );
-      }
+      final a = action('sprite_studio.new');
+      expect(a.appliesTo('assets/sprites', isDirectory: true), isTrue);
+      expect(a.appliesTo('assets/sprites/enemies', isDirectory: true), isTrue);
+      expect(a.appliesTo('assets/sprites_old', isDirectory: true), isFalse);
     });
 
     testWidgets('make the new file in the folder they were chosen on', (
@@ -124,12 +110,6 @@ void main() {
       expect(studio.path, isNull, reason: 'a new sprite');
       expect(studio.newSpriteFolder, 'assets/sprites/enemies');
 
-      action('sprite_studio.new_animator').run(scope, 'assets/sprites/bosses');
-      await buildOpen();
-      final animator = built.last as AnimatorGraphEditor;
-      expect(animator.path, isNull, reason: 'a new graph');
-      expect(animator.newGraphFolder, 'assets/sprites/bosses');
-
       // From the toolbar: the module's own folder.
       scope.toolbarButtons
           .firstWhere((b) => b.id == 'sprite_studio.open')
@@ -142,44 +122,9 @@ void main() {
       await buildOpen();
       expect((built.last as SpriteStudio).path, 'assets/sprites/hero.png');
 
-      // What each tells the editor after a save: the atlas the level
-      // shows, the graph its animators run.
+      // What it tells the editor after a save: the atlas the level shows.
       studio.onSaved!(const SavedSprite('a/h.jsprite', 'a/h.png', 'a/h.json'));
-      animator.onSaved!('a/g.animator.json');
-      expect(reloaded, ['a/h.json', 'a/g.animator.json']);
+      expect(reloaded, ['a/h.json']);
     });
   });
-
-  test("the animator's live state is the state an entity running that "
-      'graph is in: the selected one first', () {
-    final module = SpriteStudioModule();
-    final scope = EditorScope(world: World()..initialize(), modules: [module]);
-    addTearDown(scope.dispose);
-    final graph = module.workspaces.firstWhere(
-      (w) => w.id == SpriteStudioModule.animatorWorkspaceId,
-    );
-    late AnimatorGraphEditor editor;
-    // The builder needs no context of its own.
-    final context = _FakeContext();
-    editor =
-        graph.build(context, WorkspaceContext(scope: scope, onClose: () {}))
-            as AnimatorGraphEditor;
-    expect(editor.liveState!('g.animator.json'), isNull, reason: 'none runs');
-
-    Entity running(String path, String state) {
-      final e = scope.world.createEntity(name: state);
-      e.addComponent(AnimatorComponent(graphPath: path)..currentState = state);
-      return e;
-    }
-
-    running('other.animator.json', 'idle');
-    running('g.animator.json', 'run');
-    final jumping = running('g.animator.json', 'jump');
-    expect(editor.liveState!('g.animator.json'), 'run', reason: 'the first');
-    scope.sceneState.selectedEntity.value = jumping;
-    expect(editor.liveState!('g.animator.json'), 'jump', reason: 'selected');
-  });
 }
-
-/// A [BuildContext] for a builder that never reads it.
-class _FakeContext extends Fake implements BuildContext {}

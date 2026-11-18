@@ -28,13 +28,13 @@ const _public = ['just_sprite_editor.dart', 'document.dart', 'editor.dart'];
 /// The features — the top-level folders of lib/src — in layers, bottom to
 /// top, as CONTRIBUTING.md lists them. A feature imports features in its
 /// own layer or below, never above; within a layer imports go one way only
-/// (no loops) — and the studio and the animator import neither the other.
+/// (no loops).
 const _layers = [
   // The sprite document: pixels, layers, frames, tags, undo, file formats.
   ['document'],
-  // The two editors: the Sprite Studio and the Animator.
-  ['studio', 'animator'],
-  // The editor module that plugs both into the game editor.
+  // The Sprite Studio.
+  ['studio'],
+  // The editor module that plugs it into the game editor.
   ['module'],
 ];
 
