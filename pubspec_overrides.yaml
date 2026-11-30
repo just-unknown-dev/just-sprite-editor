@@ -38,3 +38,5 @@ dependency_overrides:
     path: ../../packages/just_gamepads
   just_zstd:
     path: ../../packages/just_zstd
+  just_signals:
+    path: ../../packages/just_signals

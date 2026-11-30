@@ -16,7 +16,7 @@ dependencies:
   flutter:
     sdk: flutter
   just_game_engine: ^2.0.0
-  just_signals: ^1.0.2
+  just_signals: ^2.0.0
   # zlib for .jsprite cels, PNG pixels and Aseprite cels. Pure Dart, so the
   # document core runs on the web too.
   just_deflate: ^0.1.0
